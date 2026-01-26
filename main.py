@@ -456,7 +456,8 @@ class HEICConverter(QMainWindow):
         self.image_grid_container.setStyleSheet(f"""
             QScrollArea {{
                 background-color: {COLOR_BACKGROUND};
-                border: none;
+                border: 2px solid {COLOR_VERDIGRIS};
+                border-radius: 12px;
             }}
             QScrollBar:vertical {{
                 background-color: {COLOR_GRAPHITE};

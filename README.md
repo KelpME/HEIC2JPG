@@ -71,4 +71,33 @@ This script will:
 - Creates desktop shortcut (optional)
 - Creates Start Menu shortcuts
 - Includes uninstaller
-- Option to launch app after installation 
+- Option to launch app after installation
+
+---
+
+## For Developers: Creating a New Release
+
+### Automated Builds (GitHub Actions)
+Every push to `main` automatically builds the `.exe` and uploads it as an artifact (available in the Actions tab for 90 days).
+
+### Publishing a New Release
+To create a public release that updates the download link:
+
+```bash
+# Make your changes and commit
+git add -A
+git commit -m "Your change description"
+git push
+
+# Create and push a version tag
+git tag v1.0.1
+git push --tags
+```
+
+This triggers GitHub Actions to:
+1. Build the Windows installer with your changes
+2. Create a new release (e.g., v1.0.1)
+3. Upload `HEIC-to-JPEG-Setup.exe` to the release
+4. Update the "latest" release link automatically
+
+**Version naming**: Use semantic versioning (v1.0.0, v1.0.1, v1.1.0, v2.0.0, etc.) 
