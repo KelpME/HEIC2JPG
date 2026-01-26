@@ -1,9 +1,7 @@
 [Setup]
 AppName=HEIC to JPEG Converter
-AppVersion=1.0.0
+AppVersion=1.0.5
 AppPublisher=HEIC Converter
-AppPublisherURL=https://github.com/heic-converter
-AppSupportURL=https://github.com/heic-converter
 DefaultDirName={localappdata}\HEIC to JPEG Converter
 DefaultGroupName=HEIC to JPEG Converter
 DisableProgramGroupPage=no

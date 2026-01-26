@@ -15,7 +15,7 @@ from PyQt5.QtWidgets import (
 from PyQt5.QtGui import QFont, QPixmap, QColor
 from PyQt5.QtCore import Qt, QThread, pyqtSignal, QSize
 
-VERSION = "1.0.4"
+VERSION = "1.0.5"
 
 COLOR_ONYX = "#131515"
 COLOR_GRAPHITE = "#2b2c28"
