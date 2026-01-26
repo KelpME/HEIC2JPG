@@ -4,7 +4,9 @@ GUI app for Windows and Linux. Drag folders or HEIC files into the window. It co
 
 ## Download & Install (Windows)
 
-**[Download the latest installer here](../../releases/latest/download/HEIC-to-JPEG-Setup.exe)**
+**[Download the latest installer here](https://github.com/KelpME/HEIC2JPG/releases/latest/download/HEIC-to-JPEG-Setup.exe)**
+
+> If the link above doesn't work, go to the [Releases page](https://github.com/KelpME/HEIC2JPG/releases) and download `HEIC-to-JPEG-Setup.exe`.
 
 Just download `HEIC-to-JPEG-Setup.exe`, double-click it, and follow the prompts. The installer will:
 - Install the application (no admin rights needed)
