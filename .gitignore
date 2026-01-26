@@ -44,3 +44,47 @@ Thumbs.db
 # Project specific
 installer_out/
 app.ico
+
+# Security - Secrets and credentials
+*.pem
+*.key
+*.p12
+*.pfx
+*.cer
+*.crt
+*.der
+*.pub
+.env
+.env.*
+!.env.example
+secrets.yml
+secrets.yaml
+config/secrets.yml
+*.secret
+*_secret
+*_secrets
+credentials.json
+token.json
+*.token
+
+# Security - API keys and passwords
+*apikey*
+*api_key*
+*api-key*
+*password*
+*passwd*
+*secret*
+!requirements.txt
+
+# Security - SSH and GPG
+id_rsa
+id_dsa
+id_ecdsa
+id_ed25519
+*.gpg
+*.asc
+
+# Security - Database dumps
+*.sql
+*.sqlite
+*.db

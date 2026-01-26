@@ -1,11 +1,16 @@
 import sys
 import os
+import shutil
+import re
+import platform
+import tempfile
 from pathlib import Path
 
 from PyQt5.QtWidgets import (
     QApplication, QMainWindow, QLabel, QVBoxLayout, QHBoxLayout, QWidget,
     QProgressBar, QMessageBox, QPushButton, QFileDialog, QScrollArea,
-    QGridLayout, QCheckBox, QLineEdit, QDialog, QGraphicsDropShadowEffect
+    QGridLayout, QCheckBox, QLineEdit, QDialog, QGraphicsDropShadowEffect,
+    QSpinBox, QRadioButton, QButtonGroup, QFrame
 )
 from PyQt5.QtGui import QFont, QPixmap, QColor
 from PyQt5.QtCore import Qt, QThread, pyqtSignal, QSize
@@ -26,25 +31,109 @@ COLOR_BACKGROUND = COLOR_ONYX
 COLOR_CARD_BG = COLOR_GRAPHITE
 
 
+MAX_IMAGE_DIMENSION = 16384  # Max pixels per side to prevent memory exhaustion
+MAX_PATH_LENGTH_WINDOWS = 250  # Leave some buffer from 260 limit
+
+
 def is_heic(path: Path) -> bool:
     return path.is_file() and path.suffix.lower() in {".heic", ".heif"}
 
 
-def unique_out_path(out_dir: Path, src_stem: str) -> Path:
-    base = out_dir / f"{src_stem}.jpg"
-    if not base.exists():
-        return base
+def sanitize_filename(name: str) -> str:
+    """Remove or replace characters that are invalid in filenames."""
+    invalid_chars = r'[<>:"/\\|?*\x00-\x1f]'
+    sanitized = re.sub(invalid_chars, '_', name)
+    sanitized = sanitized.strip('. ')
+    if not sanitized:
+        sanitized = "unnamed"
+    return sanitized
 
-    cand = out_dir / f"{src_stem}_converted.jpg"
-    if not cand.exists():
-        return cand
 
-    i = 2
-    while True:
-        cand = out_dir / f"{src_stem}_converted_{i}.jpg"
-        if not cand.exists():
-            return cand
-        i += 1
+def check_output_writable(path: Path) -> tuple[bool, str]:
+    """Check if we can write to the output directory."""
+    try:
+        path.mkdir(parents=True, exist_ok=True)
+        test_file = path / f".write_test_{os.getpid()}"
+        test_file.touch()
+        test_file.unlink()
+        return True, ""
+    except PermissionError:
+        return False, f"Permission denied: Cannot write to {path}"
+    except OSError as e:
+        return False, f"Cannot write to {path}: {e}"
+
+
+def is_path_too_long(path: Path) -> bool:
+    """Check if path exceeds Windows limit (relevant for cross-platform)."""
+    if platform.system() == "Windows":
+        return len(str(path)) > MAX_PATH_LENGTH_WINDOWS
+    return False
+
+
+def count_potential_duplicates(selected_files: list[Path], output_path: Path, base_root: Path) -> int:
+    """Count how many files would have duplicate names (existing or same-name conflicts)."""
+    seen_names: dict[Path, set[str]] = {}
+    duplicates = 0
+    
+    for src in selected_files:
+        try:
+            rel_parent = src.parent.relative_to(base_root)
+            out_dir = output_path / rel_parent
+        except ValueError:
+            out_dir = output_path
+        
+        if out_dir not in seen_names:
+            seen_names[out_dir] = set()
+        
+        stem = sanitize_filename(src.stem)
+        base_key = stem.lower()
+        out_file = out_dir / f"{stem}.jpg"
+        
+        if out_file.exists() or base_key in seen_names[out_dir]:
+            duplicates += 1
+        
+        seen_names[out_dir].add(base_key)
+    
+    return duplicates
+
+
+def unique_out_path(out_dir: Path, src_stem: str, name_counters: dict[str, int] = None, skip_duplicates: bool = False) -> tuple[Path, bool, bool]:
+    """
+    Generate unique output path efficiently using counter tracking.
+    
+    Returns: (path, was_renamed, should_skip)
+    - was_renamed: True if name had to be modified
+    - should_skip: True if skip_duplicates is True and this is a duplicate
+    """
+    if name_counters is None:
+        name_counters = {}
+    
+    base_key = src_stem.lower()
+    
+    if base_key not in name_counters:
+        base = out_dir / f"{src_stem}.jpg"
+        if not base.exists():
+            name_counters[base_key] = 1
+            return base, False, False
+        if skip_duplicates:
+            name_counters[base_key] = 1
+            return base, False, True
+        name_counters[base_key] = 1
+    
+    if skip_duplicates:
+        return out_dir / f"{src_stem}.jpg", False, True
+    
+    count = name_counters[base_key]
+    name_counters[base_key] += 1
+    
+    cand = out_dir / f"{src_stem}_{count}.jpg"
+    
+    while cand.exists():
+        count += 1
+        name_counters[base_key] = count + 1
+        cand = out_dir / f"{src_stem}_{count}.jpg"
+    
+    return cand, True, False
 
 
 def compute_base_root(dropped_paths: list[Path]) -> Path:
@@ -56,74 +145,241 @@ def compute_base_root(dropped_paths: list[Path]) -> Path:
 
 def gather_heic_files(dropped_paths: list[Path], out_root: Path) -> list[Path]:
     heics: list[Path] = []
+    seen_real_paths: set[str] = set()
     for p in dropped_paths:
         if p.is_dir():
             for f in p.rglob("*"):
+                if f.is_symlink():
+                    continue
                 if out_root in f.parents:
                     continue
                 if is_heic(f):
-                    heics.append(f)
+                    real_path = str(f.resolve())
+                    if real_path not in seen_real_paths:
+                        seen_real_paths.add(real_path)
+                        heics.append(f)
         elif is_heic(p):
+            if p.is_symlink():
+                continue
             if out_root not in p.parents:
-                heics.append(p)
+                real_path = str(p.resolve())
+                if real_path not in seen_real_paths:
+                    seen_real_paths.add(real_path)
+                    heics.append(p)
     return heics
 
 
 class ConvertWorker(QThread):
     progress = pyqtSignal(int)
     status = pyqtSignal(str)
-    done = pyqtSignal(int, int, int)
+    done = pyqtSignal(int, int, int, int, int)  # found, converted, failed, skipped, renamed
+    batch_complete = pyqtSignal(int, int, int)  # batch_num, converted_so_far, total
 
-    def __init__(self, selected_files: list[Path], output_path: Path, base_root: Path):
+    def __init__(self, selected_files: list[Path], output_path: Path, base_root: Path, 
+                 batch_mode: bool = False, batch_size: int = 50, skip_duplicates: bool = False):
         super().__init__()
         self.selected_files = selected_files
         self.output_path = output_path
         self.base_root = base_root
+        self.batch_mode = batch_mode
+        self.batch_size = batch_size
+        self.skip_duplicates = skip_duplicates
+        self._cancelled = False
+        self._paused = False
+
+    def cancel(self):
+        self._cancelled = True
+
+    def pause(self):
+        self._paused = True
+
+    def resume(self):
+        self._paused = False
 
     def run(self):
         try:
             from PIL import Image
+            from PIL.ExifTags import TAGS
             import pillow_heif
             pillow_heif.register_heif_opener()
         except Exception as e:
             self.status.emit(f"Missing conversion deps: {e}")
-            self.done.emit(0, 0, 1)
+            self.done.emit(0, 0, 1, 0, 0)
             return
 
         out_root = self.output_path
-        out_root.mkdir(parents=True, exist_ok=True)
+        
+        writable, err_msg = check_output_writable(out_root)
+        if not writable:
+            self.status.emit(err_msg)
+            self.done.emit(0, 0, 1, 0, 0)
+            return
 
         found = len(self.selected_files)
         if found == 0:
             self.progress.emit(0)
             self.status.emit("No files selected for conversion.")
-            self.done.emit(0, 0, 0)
+            self.done.emit(0, 0, 0, 0, 0)
             return
+
+        total_size = sum(f.stat().st_size for f in self.selected_files if f.exists())
+        estimated_output_size = int(total_size * 0.8)
+        
+        try:
+            free_space = shutil.disk_usage(out_root).free
+            if free_space < estimated_output_size:
+                self.status.emit(f"Insufficient disk space. Need ~{estimated_output_size // (1024*1024)}MB, have {free_space // (1024*1024)}MB")
+                self.done.emit(found, 0, 0, found, 0)
+                return
+        except OSError:
+            pass
 
         converted = 0
         failed = 0
+        skipped = 0
+        renamed = 0
+
+        current_batch = 1
+        batch_start_idx = 0
+        
+        name_counters_by_dir: dict[Path, dict[str, int]] = {}
 
         for idx, src in enumerate(self.selected_files, start=1):
+            if self._cancelled:
+                skipped = found - idx + 1
+                self.status.emit(f"Cancelled. {converted} converted, {skipped} skipped.")
+                break
+
+            while self._paused and not self._cancelled:
+                self.msleep(100)
+
+            if self._cancelled:
+                skipped = found - idx + 1
+                self.status.emit(f"Cancelled. {converted} converted, {skipped} skipped.")
+                break
+
             try:
+                if not src.exists():
+                    raise FileNotFoundError(f"File not found: {src.name}")
+                
+                if src.stat().st_size == 0:
+                    raise ValueError(f"Empty file: {src.name}")
+                
                 rel_parent = src.parent.relative_to(self.base_root)
                 out_dir = out_root / rel_parent
                 out_dir.mkdir(parents=True, exist_ok=True)
+                
+                if out_dir not in name_counters_by_dir:
+                    name_counters_by_dir[out_dir] = {}
 
-                out_path = unique_out_path(out_dir, src.stem)
-
-                with Image.open(src) as im:
-                    im = im.convert("RGB")
-                    im.save(out_path, format="JPEG", quality=90, optimize=True)
+                try:
+                    heif_file = pillow_heif.open_heif(src, convert_hdr_to_8bit=True)
+                except Exception as e:
+                    err_str = str(e).lower()
+                    if "not a heif" in err_str or "invalid" in err_str or "signature" in err_str:
+                        raise ValueError(f"Not a valid HEIC file: {src.name}")
+                    raise
+                
+                num_images = len(heif_file)
+                
+                try:
+                    for frame_idx, heif_image in enumerate(heif_file):
+                        if self._cancelled:
+                            break
+                        
+                        width, height = heif_image.size
+                        if width > MAX_IMAGE_DIMENSION or height > MAX_IMAGE_DIMENSION:
+                            self.status.emit(f"Warning: {src.name} is very large ({width}x{height}), may use lots of memory")
+                        
+                        if num_images > 1:
+                            frame_stem = f"{src.stem}_frame{frame_idx + 1}"
+                        else:
+                            frame_stem = src.stem
+                        
+                        frame_stem = sanitize_filename(frame_stem)
+                        
+                        out_path, was_renamed, should_skip = unique_out_path(
+                            out_dir, frame_stem, name_counters_by_dir[out_dir], self.skip_duplicates
+                        )
+                        if should_skip:
+                            skipped += 1
+                            self.status.emit(f"Skipped duplicate: {src.name}")
+                            continue
+                        if was_renamed:
+                            renamed += 1
+                        
+                        if is_path_too_long(out_path):
+                            frame_stem = frame_stem[:50]
+                            out_path, was_renamed, should_skip = unique_out_path(
+                                out_dir, frame_stem, name_counters_by_dir[out_dir], self.skip_duplicates
+                            )
+                            if should_skip:
+                                skipped += 1
+                                continue
+                            if was_renamed:
+                                renamed += 1
+                            if is_path_too_long(out_path):
+                                raise OSError(f"Output path too long: {out_path}")
+                        
+                        im = Image.frombytes(
+                            heif_image.mode,
+                            heif_image.size,
+                            heif_image.data,
+                            "raw",
+                        )
+                        
+                        exif_data = heif_image.info.get('exif')
+                        
+                        im_rgb = im.convert("RGB")
+                        
+                        save_kwargs = {
+                            "format": "JPEG",
+                            "quality": 90,
+                            "optimize": True
+                        }
+                        if exif_data:
+                            save_kwargs["exif"] = exif_data
+                        
+                        im_rgb.save(out_path, **save_kwargs)
+                        
+                        im.close()
+                        im_rgb.close()
+                finally:
+                    del heif_file
 
                 converted += 1
-                self.status.emit(f"Converted {converted}/{found}: {src.name}")
-            except Exception:
+                if num_images > 1:
+                    self.status.emit(f"Converted {converted}/{found}: {src.name} ({num_images} frames)")
+                else:
+                    self.status.emit(f"Converted {converted}/{found}: {src.name}")
+            except FileNotFoundError as e:
+                failed += 1
+                self.status.emit(f"Not found: {src.name}")
+            except ValueError as e:
+                failed += 1
+                self.status.emit(f"Invalid: {src.name} - {e}")
+            except PermissionError:
+                failed += 1
+                self.status.emit(f"Permission denied: {src.name}")
+            except OSError as e:
+                failed += 1
+                self.status.emit(f"Error: {src.name} - {e}")
+            except Exception as e:
                 failed += 1
                 self.status.emit(f"Failed: {src.name}")
 
             self.progress.emit(int((idx / found) * 100))
 
-        self.done.emit(found, converted, failed)
+            if self.batch_mode and (idx - batch_start_idx) >= self.batch_size and idx < found:
+                self.batch_complete.emit(current_batch, converted, found)
+                self._paused = True
+                current_batch += 1
+                batch_start_idx = idx
+                
+                while self._paused and not self._cancelled:
+                    self.msleep(100)
+
+        self.done.emit(found, converted, failed, skipped, renamed)
 
 
 class EnlargedPreviewDialog(QDialog):
@@ -131,6 +387,7 @@ class EnlargedPreviewDialog(QDialog):
         super().__init__(parent)
         self.setWindowFlags(Qt.FramelessWindowHint | Qt.Dialog)
         self.setAttribute(Qt.WA_TranslucentBackground)
+        self.setAttribute(Qt.WA_DeleteOnClose)
         self.setModal(True)
         
         if parent:
@@ -184,6 +441,310 @@ class EnlargedPreviewDialog(QDialog):
             super().mousePressEvent(event)
 
 
+LARGE_BATCH_THRESHOLD = 100
+
+
+class LargeBatchDialog(QDialog):
+    PROCEED_ALL = 1
+    PROCEED_BATCHED = 2
+    CANCEL = 0
+    
+    def __init__(self, file_count: int, parent=None):
+        super().__init__(parent)
+        self.setWindowTitle("Large Batch Detected")
+        self.setModal(True)
+        self.setMinimumWidth(500)
+        self.result_choice = self.CANCEL
+        self.batch_size = 50
+        
+        self.setStyleSheet(f"""
+            QDialog {{
+                background-color: {COLOR_BACKGROUND};
+            }}
+            QLabel {{
+                color: {COLOR_PEARL_AQUA};
+            }}
+            QRadioButton {{
+                color: {COLOR_PEARL_AQUA};
+                font-size: 14px;
+            }}
+            QRadioButton::indicator {{
+                width: 18px;
+                height: 18px;
+            }}
+        """)
+        
+        layout = QVBoxLayout(self)
+        layout.setSpacing(15)
+        layout.setContentsMargins(25, 25, 25, 25)
+        
+        title = QLabel(f"⚠️ Large Batch: {file_count} files")
+        title.setFont(QFont("Arial", 20, QFont.Bold))
+        title.setAlignment(Qt.AlignCenter)
+        layout.addWidget(title)
+        
+        desc = QLabel(
+            "Processing many files at once may use significant memory and CPU.\n"
+            "On older computers, this could cause slowdowns or freezing.\n\n"
+            "How would you like to proceed?"
+        )
+        desc.setFont(QFont("Arial", 12))
+        desc.setWordWrap(True)
+        desc.setAlignment(Qt.AlignCenter)
+        desc.setStyleSheet(f"color: {COLOR_SECONDARY_TEXT};")
+        layout.addWidget(desc)
+        
+        line = QFrame()
+        line.setFrameShape(QFrame.HLine)
+        line.setStyleSheet(f"background-color: {COLOR_GRAPHITE};")
+        layout.addWidget(line)
+        
+        self.btn_group = QButtonGroup(self)
+        
+        self.radio_all = QRadioButton("Process all at once (faster, uses more memory)")
+        self.radio_all.setChecked(True)
+        self.btn_group.addButton(self.radio_all, self.PROCEED_ALL)
+        layout.addWidget(self.radio_all)
+        
+        batch_layout = QHBoxLayout()
+        self.radio_batched = QRadioButton("Process in batches of")
+        self.btn_group.addButton(self.radio_batched, self.PROCEED_BATCHED)
+        batch_layout.addWidget(self.radio_batched)
+        
+        self.batch_spinbox = QSpinBox()
+        self.batch_spinbox.setRange(10, 500)
+        self.batch_spinbox.setValue(50)
+        self.batch_spinbox.setSingleStep(10)
+        self.batch_spinbox.setFixedWidth(80)
+        self.batch_spinbox.setStyleSheet(f"""
+            QSpinBox {{
+                background-color: {COLOR_GRAPHITE};
+                color: {COLOR_PEARL_AQUA};
+                border: 2px solid {COLOR_VERDIGRIS};
+                border-radius: 4px;
+                padding: 5px;
+                font-size: 14px;
+            }}
+        """)
+        batch_layout.addWidget(self.batch_spinbox)
+        
+        batch_label = QLabel("files (slower, saves memory)")
+        batch_label.setStyleSheet(f"color: {COLOR_PEARL_AQUA};")
+        batch_layout.addWidget(batch_label)
+        batch_layout.addStretch()
+        layout.addLayout(batch_layout)
+        
+        self.radio_batched.toggled.connect(self.batch_spinbox.setEnabled)
+        self.batch_spinbox.setEnabled(False)
+        
+        layout.addSpacing(10)
+        
+        btn_layout = QHBoxLayout()
+        btn_layout.setSpacing(15)
+        
+        cancel_btn = QPushButton("Cancel")
+        cancel_btn.setMinimumHeight(45)
+        cancel_btn.setFont(QFont("Arial", 14))
+        cancel_btn.setStyleSheet(f"""
+            QPushButton {{
+                background-color: {COLOR_BUTTON_SECONDARY};
+                color: white;
+                border: none;
+                border-radius: 8px;
+                padding: 10px 30px;
+            }}
+            QPushButton:hover {{
+                background-color: #3a3b37;
+            }}
+        """)
+        cancel_btn.clicked.connect(self.reject)
+        
+        proceed_btn = QPushButton("Proceed")
+        proceed_btn.setMinimumHeight(45)
+        proceed_btn.setFont(QFont("Arial", 14, QFont.Bold))
+        proceed_btn.setStyleSheet(f"""
+            QPushButton {{
+                background-color: {COLOR_BUTTON_PRIMARY};
+                color: white;
+                border: none;
+                border-radius: 8px;
+                padding: 10px 30px;
+            }}
+            QPushButton:hover {{
+                background-color: {COLOR_BUTTON_PRIMARY_HOVER};
+            }}
+        """)
+        proceed_btn.clicked.connect(self.accept)
+        
+        btn_layout.addWidget(cancel_btn)
+        btn_layout.addWidget(proceed_btn)
+        layout.addLayout(btn_layout)
+    
+    def accept(self):
+        self.result_choice = self.btn_group.checkedId()
+        self.batch_size = self.batch_spinbox.value()
+        super().accept()
+    
+    def reject(self):
+        self.result_choice = self.CANCEL
+        super().reject()
+
+
+class DuplicateHandlingDialog(QDialog):
+    RENAME = 1
+    SKIP = 2
+    CANCEL = 0
+    
+    def __init__(self, duplicate_count: int, parent=None):
+        super().__init__(parent)
+        self.setWindowTitle("Duplicate Files Detected")
+        self.setModal(True)
+        self.setMinimumWidth(450)
+        self.result_choice = self.CANCEL
+        
+        self.setStyleSheet(f"""
+            QDialog {{
+                background-color: {COLOR_BACKGROUND};
+            }}
+            QLabel {{
+                color: {COLOR_PEARL_AQUA};
+            }}
+            QRadioButton {{
+                color: {COLOR_PEARL_AQUA};
+                font-size: 14px;
+            }}
+            QRadioButton::indicator {{
+                width: 18px;
+                height: 18px;
+            }}
+        """)
+        
+        layout = QVBoxLayout(self)
+        layout.setSpacing(15)
+        layout.setContentsMargins(25, 25, 25, 25)
+        
+        title = QLabel(f"📋 {duplicate_count} Output Files Already Exist")
+        title.setFont(QFont("Arial", 18, QFont.Bold))
+        title.setAlignment(Qt.AlignCenter)
+        layout.addWidget(title)
+        
+        desc = QLabel(
+            "Some JPEGs with matching names already exist in the output folder.\n"
+            "How would you like to handle these?"
+        )
+        desc.setFont(QFont("Arial", 12))
+        desc.setWordWrap(True)
+        desc.setAlignment(Qt.AlignCenter)
+        desc.setStyleSheet(f"color: {COLOR_SECONDARY_TEXT};")
+        layout.addWidget(desc)
+        
+        line = QFrame()
+        line.setFrameShape(QFrame.HLine)
+        line.setStyleSheet(f"background-color: {COLOR_GRAPHITE};")
+        layout.addWidget(line)
+        
+        self.btn_group = QButtonGroup(self)
+        
+        self.radio_rename = QRadioButton("Convert anyway with new name (Photo_1.jpg)")
+        self.radio_rename.setChecked(True)
+        self.btn_group.addButton(self.radio_rename, self.RENAME)
+        layout.addWidget(self.radio_rename)
+        
+        self.radio_skip = QRadioButton("Skip these files (keep existing JPEGs)")
+        self.btn_group.addButton(self.radio_skip, self.SKIP)
+        layout.addWidget(self.radio_skip)
+        
+        layout.addSpacing(10)
+        
+        btn_layout = QHBoxLayout()
+        btn_layout.setSpacing(15)
+        
+        cancel_btn = QPushButton("Cancel")
+        cancel_btn.setMinimumHeight(45)
+        cancel_btn.setFont(QFont("Arial", 14))
+        cancel_btn.setStyleSheet(f"""
+            QPushButton {{
+                background-color: {COLOR_BUTTON_SECONDARY};
+                color: white;
+                border: none;
+                border-radius: 8px;
+                padding: 10px 30px;
+            }}
+            QPushButton:hover {{
+                background-color: #3a3b37;
+            }}
+        """)
+        cancel_btn.clicked.connect(self.reject)
+        
+        proceed_btn = QPushButton("Continue")
+        proceed_btn.setMinimumHeight(45)
+        proceed_btn.setFont(QFont("Arial", 14, QFont.Bold))
+        proceed_btn.setStyleSheet(f"""
+            QPushButton {{
+                background-color: {COLOR_BUTTON_PRIMARY};
+                color: white;
+                border: none;
+                border-radius: 8px;
+                padding: 10px 30px;
+            }}
+            QPushButton:hover {{
+                background-color: {COLOR_BUTTON_PRIMARY_HOVER};
+            }}
+        """)
+        proceed_btn.clicked.connect(self.accept)
+        
+        btn_layout.addWidget(cancel_btn)
+        btn_layout.addWidget(proceed_btn)
+        layout.addLayout(btn_layout)
+    
+    def accept(self):
+        self.result_choice = self.btn_group.checkedId()
+        super().accept()
+    
+    def reject(self):
+        self.result_choice = self.CANCEL
+        super().reject()
+
+
+class ThumbnailWorker(QThread):
+    thumbnail_ready = pyqtSignal(int, bytes, int, int)  # index, image_data, width, height
+    thumbnail_failed = pyqtSignal(int)  # index
+    batch_done = pyqtSignal()
+
+    def __init__(self, file_paths: list[Path]):
+        super().__init__()
+        self.file_paths = file_paths
+        self._cancelled = False
+
+    def cancel(self):
+        self._cancelled = True
+
+    def run(self):
+        try:
+            from PIL import Image
+            import pillow_heif
+            pillow_heif.register_heif_opener()
+        except Exception:
+            for idx in range(len(self.file_paths)):
+                self.thumbnail_failed.emit(idx)
+            self.batch_done.emit()
+            return
+
+        for idx, file_path in enumerate(self.file_paths):
+            if self._cancelled:
+                break
+            try:
+                with Image.open(file_path) as img:
+                    img.thumbnail((160, 160), Image.Resampling.LANCZOS)
+                    img = img.convert("RGB")
+                    img_data = img.tobytes("raw", "RGB")
+                    self.thumbnail_ready.emit(idx, img_data, img.width, img.height)
+            except Exception:
+                self.thumbnail_failed.emit(idx)
+
+        self.batch_done.emit()
+
+
 class ImageCheckboxItem(QWidget):
     def __init__(self, file_path: Path, parent=None):
         super().__init__(parent)
@@ -204,6 +765,7 @@ class ImageCheckboxItem(QWidget):
         self.thumbnail_label.setFixedSize(160, 160)
         self.thumbnail_label.setAlignment(Qt.AlignCenter)
         self.thumbnail_label.setStyleSheet(f"border: 2px solid {COLOR_VERDIGRIS}; border-radius: 8px; background: {COLOR_GRAPHITE};")
+        self.thumbnail_label.setText("Loading...")
         
         # Add shadow effect to thumbnail
         shadow = QGraphicsDropShadowEffect()
@@ -228,30 +790,7 @@ class ImageCheckboxItem(QWidget):
             }
         """)
         self.enlarge_btn.clicked.connect(self.show_enlarged_preview)
-        self.enlarge_btn.raise_()
-        
-        try:
-            from PIL import Image
-            from PyQt5.QtGui import QImage
-            import pillow_heif
-            pillow_heif.register_heif_opener()
-            
-            with Image.open(file_path) as img:
-                img.thumbnail((160, 160), Image.Resampling.LANCZOS)
-                img = img.convert("RGB")
-                
-                img_data = img.tobytes("raw", "RGB")
-                qimage = QImage(img_data, img.width, img.height, img.width * 3, QImage.Format_RGB888)
-                pixmap = QPixmap.fromImage(qimage)
-                
-                if not pixmap.isNull():
-                    self.thumbnail_label.setPixmap(pixmap)
-                else:
-                    self.thumbnail_label.setText("Preview\nUnavailable")
-                    self.enlarge_btn.hide()
-        except Exception as e:
-            self.thumbnail_label.setText("Preview\nUnavailable")
-            self.enlarge_btn.hide()
+        self.enlarge_btn.hide()  # Hidden until thumbnail loads
         
         container_layout.addWidget(self.thumbnail_label)
         self.enlarge_btn.setParent(self.thumbnail_container)
@@ -343,6 +882,23 @@ class ImageCheckboxItem(QWidget):
                 }
             """)
 
+    def set_thumbnail(self, img_data: bytes, width: int, height: int):
+        from PyQt5.QtGui import QImage
+        qimage = QImage(img_data, width, height, width * 3, QImage.Format_RGB888)
+        qimage = qimage.copy()
+        pixmap = QPixmap.fromImage(qimage)
+        if not pixmap.isNull():
+            old_pixmap = self.thumbnail_label.pixmap()
+            self.thumbnail_label.setPixmap(pixmap)
+            del old_pixmap
+            self.enlarge_btn.show()
+        else:
+            self.set_thumbnail_failed()
+
+    def set_thumbnail_failed(self):
+        self.thumbnail_label.setText("Preview\nUnavailable")
+        self.enlarge_btn.hide()
+
 
 class HEICConverter(QMainWindow):
     def __init__(self):
@@ -352,12 +908,45 @@ class HEICConverter(QMainWindow):
         self.setAcceptDrops(True)
 
         self.worker = None
+        self.thumbnail_worker = None
         self.heic_files: list[Path] = []
         self.image_items: list[ImageCheckboxItem] = []
         self.base_root: Path = None
         self.output_path: Path = None
+        self.batch_mode = False
+        self.batch_size = 50
+        self.skip_duplicates = False
 
         self._setup_ui()
+
+    def _cleanup_worker(self):
+        if self.worker is not None:
+            if self.worker.isRunning():
+                self.worker.cancel()
+                self.worker.wait(3000)
+            try:
+                self.worker.progress.disconnect()
+                self.worker.status.disconnect()
+                self.worker.done.disconnect()
+                self.worker.batch_complete.disconnect()
+            except (TypeError, RuntimeError):
+                pass
+            self.worker.deleteLater()
+            self.worker = None
+
+    def _cleanup_thumbnail_worker(self):
+        if self.thumbnail_worker is not None:
+            if self.thumbnail_worker.isRunning():
+                self.thumbnail_worker.cancel()
+                self.thumbnail_worker.wait(3000)
+            try:
+                self.thumbnail_worker.thumbnail_ready.disconnect()
+                self.thumbnail_worker.thumbnail_failed.disconnect()
+                self.thumbnail_worker.batch_done.disconnect()
+            except (TypeError, RuntimeError):
+                pass
+            self.thumbnail_worker.deleteLater()
+            self.thumbnail_worker = None
 
     def _create_shadow(self):
         shadow = QGraphicsDropShadowEffect()
@@ -552,10 +1141,31 @@ class HEICConverter(QMainWindow):
         self.convert_btn.clicked.connect(self.start_conversion)
         self.convert_btn.hide()
         
+        self.cancel_btn = QPushButton("✕ Cancel")
+        self.cancel_btn.setMinimumHeight(55)
+        self.cancel_btn.setMinimumWidth(120)
+        self.cancel_btn.setFont(QFont("Arial", 16, QFont.Bold))
+        self.cancel_btn.setStyleSheet(f"""
+            QPushButton {{
+                background-color: {COLOR_BUTTON_DANGER};
+                color: white;
+                border: none;
+                border-radius: 8px;
+                padding: 12px 20px;
+            }}
+            QPushButton:hover {{
+                background-color: #b91c1c;
+            }}
+        """)
+        self.cancel_btn.setGraphicsEffect(self._create_shadow())
+        self.cancel_btn.clicked.connect(self.cancel_conversion)
+        self.cancel_btn.hide()
+        
         controls_layout.addWidget(self.output_label)
         controls_layout.addWidget(self.output_path_edit, 1)
         controls_layout.addWidget(self.browse_btn)
         controls_layout.addWidget(self.convert_btn)
+        controls_layout.addWidget(self.cancel_btn)
         
         main_layout.addLayout(controls_layout)
 
@@ -617,8 +1227,10 @@ class HEICConverter(QMainWindow):
 
     def load_images(self, dropped: list[Path]):
         self.drop_zone.hide()
-        self.status_label.setText("Loading images...")
+        self.status_label.setText("Scanning for HEIC files...")
         QApplication.processEvents()
+        
+        self._cleanup_thumbnail_worker()
         
         out_root = self.output_path
         self.heic_files = gather_heic_files(dropped, out_root)
@@ -628,6 +1240,20 @@ class HEICConverter(QMainWindow):
             self.drop_zone.show()
             self.status_label.setText("")
             return
+        
+        file_count = len(self.heic_files)
+        
+        if file_count >= LARGE_BATCH_THRESHOLD:
+            dialog = LargeBatchDialog(file_count, self)
+            if dialog.exec_() != QDialog.Accepted:
+                self.drop_zone.show()
+                self.status_label.setText("")
+                return
+            
+            self.batch_mode = (dialog.result_choice == LargeBatchDialog.PROCEED_BATCHED)
+            self.batch_size = dialog.batch_size
+        else:
+            self.batch_mode = False
         
         for i in reversed(range(self.image_grid_layout.count())):
             widget = self.image_grid_layout.itemAt(i).widget()
@@ -662,7 +1288,32 @@ class HEICConverter(QMainWindow):
         self.browse_btn.show()
         self.convert_btn.show()
         
+        self.status_label.setText(f"Found {len(self.heic_files)} files. Loading thumbnails...")
+        
+        self.thumbnail_worker = ThumbnailWorker(self.heic_files)
+        self.thumbnail_worker.thumbnail_ready.connect(self._on_thumbnail_ready)
+        self.thumbnail_worker.thumbnail_failed.connect(self._on_thumbnail_failed)
+        self.thumbnail_worker.batch_done.connect(self._on_thumbnails_done)
+        self.thumbnail_worker.start()
+
+    def _on_thumbnail_ready(self, idx: int, img_data: bytes, width: int, height: int):
+        if idx < len(self.image_items):
+            self.image_items[idx].set_thumbnail(img_data, width, height)
+
+    def _on_thumbnail_failed(self, idx: int):
+        if idx < len(self.image_items):
+            self.image_items[idx].set_thumbnail_failed()
+
+    def _on_thumbnails_done(self):
         self.status_label.setText(f"Found {len(self.heic_files)} HEIC/HEIF files")
+        if self.thumbnail_worker is not None:
+            self.thumbnail_worker.deleteLater()
+            self.thumbnail_worker = None
+
+    def closeEvent(self, event):
+        self._cleanup_worker()
+        self._cleanup_thumbnail_worker()
+        event.accept()
 
     def select_all_images(self):
         all_checked = all(item.checkbox.isChecked() for item in self.image_items)
@@ -683,6 +1334,8 @@ class HEICConverter(QMainWindow):
         )
         
         if reply == QMessageBox.Yes:
+            self._cleanup_thumbnail_worker()
+            
             while self.image_grid_layout.count():
                 child = self.image_grid_layout.takeAt(0)
                 if child.widget():
@@ -733,39 +1386,106 @@ class HEICConverter(QMainWindow):
             QMessageBox.warning(self, "No Output", "Please select an output directory.")
             return
         
+        duplicate_count = count_potential_duplicates(selected_files, self.output_path, self.base_root)
+        if duplicate_count > 0:
+            dialog = DuplicateHandlingDialog(duplicate_count, self)
+            if dialog.exec_() != QDialog.Accepted:
+                return
+            self.skip_duplicates = (dialog.result_choice == DuplicateHandlingDialog.SKIP)
+        else:
+            self.skip_duplicates = False
+        
         self.convert_btn.setEnabled(False)
+        self.convert_btn.hide()
         self.browse_btn.setEnabled(False)
         self.select_all_btn.setEnabled(False)
+        self.cancel_btn.show()
         
         self.progress_bar.setValue(0)
         self.progress_bar.show()
-        self.status_label.setText(f"Converting {len(selected_files)} files...")
+        
+        if self.batch_mode:
+            self.status_label.setText(f"Converting {len(selected_files)} files in batches of {self.batch_size}...")
+        else:
+            self.status_label.setText(f"Converting {len(selected_files)} files...")
 
-        self.worker = ConvertWorker(selected_files, self.output_path, self.base_root)
+        self._cleanup_worker()
+        
+        self.worker = ConvertWorker(
+            selected_files, self.output_path, self.base_root,
+            batch_mode=self.batch_mode, batch_size=self.batch_size,
+            skip_duplicates=self.skip_duplicates
+        )
         self.worker.progress.connect(self.progress_bar.setValue)
         self.worker.status.connect(self.status_label.setText)
         self.worker.done.connect(self.on_done)
+        self.worker.batch_complete.connect(self._on_batch_complete)
         self.worker.start()
 
-    def on_done(self, found: int, converted: int, failed: int):
+    def _on_batch_complete(self, batch_num: int, converted_so_far: int, total: int):
+        remaining = total - converted_so_far
+        reply = QMessageBox.question(
+            self,
+            f"Batch {batch_num} Complete",
+            f"Converted {converted_so_far} of {total} files.\n"
+            f"{remaining} files remaining.\n\n"
+            "Continue with the next batch?",
+            QMessageBox.Yes | QMessageBox.No,
+            QMessageBox.Yes
+        )
+        
+        if reply == QMessageBox.Yes:
+            self.worker.resume()
+        else:
+            self.worker.cancel()
+
+    def cancel_conversion(self):
+        if self.worker and self.worker.isRunning():
+            self.worker.cancel()
+            self.cancel_btn.setEnabled(False)
+            self.status_label.setText("Cancelling...")
+
+    def on_done(self, found: int, converted: int, failed: int, skipped: int, renamed: int = 0):
         self.convert_btn.setEnabled(True)
+        self.convert_btn.show()
         self.browse_btn.setEnabled(True)
         self.select_all_btn.setEnabled(True)
+        self.cancel_btn.hide()
+        self.cancel_btn.setEnabled(True)
         
-        if found == 0 and failed == 0:
+        if self.worker is not None:
+            self.worker.deleteLater()
+            self.worker = None
+        
+        if found == 0 and failed == 0 and skipped == 0:
             self.progress_bar.hide()
             return
 
-        self.status_label.setText(
-            f"Conversion complete: {converted} converted, {failed} failed."
-        )
-        self.progress_bar.setValue(100)
-        
-        QMessageBox.information(
-            self,
-            "Conversion Complete",
-            f"Successfully converted {converted} of {found} files.\nOutput: {self.output_path}"
-        )
+        renamed_note = f"\n({renamed} files renamed to avoid duplicates)" if renamed > 0 else ""
+
+        if skipped > 0:
+            self.status_label.setText(
+                f"Cancelled: {converted} converted, {failed} failed, {skipped} skipped."
+            )
+            QMessageBox.information(
+                self,
+                "Conversion Cancelled",
+                f"Converted {converted} files before cancellation.\n{skipped} files were skipped.{renamed_note}\nOutput: {self.output_path}"
+            )
+        else:
+            status_parts = [f"{converted} converted"]
+            if failed > 0:
+                status_parts.append(f"{failed} failed")
+            if renamed > 0:
+                status_parts.append(f"{renamed} renamed")
+            self.status_label.setText(f"Conversion complete: {', '.join(status_parts)}.")
+            self.progress_bar.setValue(100)
+            
+            QMessageBox.information(
+                self,
+                "Conversion Complete",
+                f"Successfully converted {converted} of {found} files.{renamed_note}\nOutput: {self.output_path}"
+            )
 
 
 if __name__ == "__main__":

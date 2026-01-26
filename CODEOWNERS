@@ -1,0 +1,22 @@
+# CODEOWNERS file
+# These owners will be the default owners for everything in the repo.
+# They will be requested for review when someone opens a pull request.
+
+# Global owners
+* @KelpME
+
+# Workflow and CI/CD configurations require extra scrutiny
+/.github/ @KelpME
+/.github/workflows/ @KelpME
+
+# Security-related files
+/SECURITY.md @KelpME
+/CODEOWNERS @KelpME
+
+# Build and deployment scripts
+/scripts/ @KelpME
+/installer/ @KelpME
+/build.sh @KelpME
+
+# Dependencies and requirements
+/requirements.txt @KelpME
