@@ -173,28 +173,18 @@ class ConvertWorker(QThread):
     progress = pyqtSignal(int)
     status = pyqtSignal(str)
     done = pyqtSignal(int, int, int, int, int)  # found, converted, failed, skipped, renamed
-    batch_complete = pyqtSignal(int, int, int)  # batch_num, converted_so_far, total
 
     def __init__(self, selected_files: list[Path], output_path: Path, base_root: Path, 
-                 batch_mode: bool = False, batch_size: int = 50, skip_duplicates: bool = False):
+                 skip_duplicates: bool = False):
         super().__init__()
         self.selected_files = selected_files
         self.output_path = output_path
         self.base_root = base_root
-        self.batch_mode = batch_mode
-        self.batch_size = batch_size
         self.skip_duplicates = skip_duplicates
         self._cancelled = False
-        self._paused = False
 
     def cancel(self):
         self._cancelled = True
-
-    def pause(self):
-        self._paused = True
-
-    def resume(self):
-        self._paused = False
 
     def run(self):
         try:
@@ -238,21 +228,10 @@ class ConvertWorker(QThread):
         failed = 0
         skipped = 0
         renamed = 0
-
-        current_batch = 1
-        batch_start_idx = 0
         
         name_counters_by_dir: dict[Path, dict[str, int]] = {}
 
         for idx, src in enumerate(self.selected_files, start=1):
-            if self._cancelled:
-                skipped = found - idx + 1
-                self.status.emit(f"Cancelled. {converted} converted, {skipped} skipped.")
-                break
-
-            while self._paused and not self._cancelled:
-                self.msleep(100)
-
             if self._cancelled:
                 skipped = found - idx + 1
                 self.status.emit(f"Cancelled. {converted} converted, {skipped} skipped.")
@@ -370,15 +349,6 @@ class ConvertWorker(QThread):
 
             self.progress.emit(int((idx / found) * 100))
 
-            if self.batch_mode and (idx - batch_start_idx) >= self.batch_size and idx < found:
-                self.batch_complete.emit(current_batch, converted, found)
-                self._paused = True
-                current_batch += 1
-                batch_start_idx = idx
-                
-                while self._paused and not self._cancelled:
-                    self.msleep(100)
-
         self.done.emit(found, converted, failed, skipped, renamed)
 
 
@@ -444,18 +414,14 @@ class EnlargedPreviewDialog(QDialog):
 LARGE_BATCH_THRESHOLD = 100
 
 
-class LargeBatchDialog(QDialog):
-    PROCEED_ALL = 1
-    PROCEED_BATCHED = 2
-    CANCEL = 0
+class LargeBatchWarningDialog(QDialog):
+    """Simple warning dialog for large batches - just proceed or cancel."""
     
     def __init__(self, file_count: int, parent=None):
         super().__init__(parent)
         self.setWindowTitle("Large Batch Detected")
         self.setModal(True)
-        self.setMinimumWidth(500)
-        self.result_choice = self.CANCEL
-        self.batch_size = 50
+        self.setMinimumWidth(450)
         
         self.setStyleSheet(f"""
             QDialog {{
@@ -463,14 +429,6 @@ class LargeBatchDialog(QDialog):
             }}
             QLabel {{
                 color: {COLOR_PEARL_AQUA};
-            }}
-            QRadioButton {{
-                color: {COLOR_PEARL_AQUA};
-                font-size: 14px;
-            }}
-            QRadioButton::indicator {{
-                width: 18px;
-                height: 18px;
             }}
         """)
         
@@ -484,58 +442,15 @@ class LargeBatchDialog(QDialog):
         layout.addWidget(title)
         
         desc = QLabel(
-            "Processing many files at once may use significant memory and CPU.\n"
-            "On older computers, this could cause slowdowns or freezing.\n\n"
-            "How would you like to proceed?"
+            "Processing many files may take a while.\n"
+            "You can cancel at any time using the Cancel button.\n\n"
+            "Continue with conversion?"
         )
         desc.setFont(QFont("Arial", 12))
         desc.setWordWrap(True)
         desc.setAlignment(Qt.AlignCenter)
         desc.setStyleSheet(f"color: {COLOR_SECONDARY_TEXT};")
         layout.addWidget(desc)
-        
-        line = QFrame()
-        line.setFrameShape(QFrame.HLine)
-        line.setStyleSheet(f"background-color: {COLOR_GRAPHITE};")
-        layout.addWidget(line)
-        
-        self.btn_group = QButtonGroup(self)
-        
-        self.radio_all = QRadioButton("Process all at once (faster, uses more memory)")
-        self.radio_all.setChecked(True)
-        self.btn_group.addButton(self.radio_all, self.PROCEED_ALL)
-        layout.addWidget(self.radio_all)
-        
-        batch_layout = QHBoxLayout()
-        self.radio_batched = QRadioButton("Process in batches of")
-        self.btn_group.addButton(self.radio_batched, self.PROCEED_BATCHED)
-        batch_layout.addWidget(self.radio_batched)
-        
-        self.batch_spinbox = QSpinBox()
-        self.batch_spinbox.setRange(10, 500)
-        self.batch_spinbox.setValue(50)
-        self.batch_spinbox.setSingleStep(10)
-        self.batch_spinbox.setFixedWidth(80)
-        self.batch_spinbox.setStyleSheet(f"""
-            QSpinBox {{
-                background-color: {COLOR_GRAPHITE};
-                color: {COLOR_PEARL_AQUA};
-                border: 2px solid {COLOR_VERDIGRIS};
-                border-radius: 4px;
-                padding: 5px;
-                font-size: 14px;
-            }}
-        """)
-        batch_layout.addWidget(self.batch_spinbox)
-        
-        batch_label = QLabel("files (slower, saves memory)")
-        batch_label.setStyleSheet(f"color: {COLOR_PEARL_AQUA};")
-        batch_layout.addWidget(batch_label)
-        batch_layout.addStretch()
-        layout.addLayout(batch_layout)
-        
-        self.radio_batched.toggled.connect(self.batch_spinbox.setEnabled)
-        self.batch_spinbox.setEnabled(False)
         
         layout.addSpacing(10)
         
@@ -579,15 +494,6 @@ class LargeBatchDialog(QDialog):
         btn_layout.addWidget(cancel_btn)
         btn_layout.addWidget(proceed_btn)
         layout.addLayout(btn_layout)
-    
-    def accept(self):
-        self.result_choice = self.btn_group.checkedId()
-        self.batch_size = self.batch_spinbox.value()
-        super().accept()
-    
-    def reject(self):
-        self.result_choice = self.CANCEL
-        super().reject()
 
 
 class DuplicateHandlingDialog(QDialog):
@@ -913,8 +819,6 @@ class HEICConverter(QMainWindow):
         self.image_items: list[ImageCheckboxItem] = []
         self.base_root: Path = None
         self.output_path: Path = None
-        self.batch_mode = False
-        self.batch_size = 50
         self.skip_duplicates = False
 
         self._setup_ui()
@@ -928,7 +832,6 @@ class HEICConverter(QMainWindow):
                 self.worker.progress.disconnect()
                 self.worker.status.disconnect()
                 self.worker.done.disconnect()
-                self.worker.batch_complete.disconnect()
             except (TypeError, RuntimeError):
                 pass
             self.worker.deleteLater()
@@ -1244,16 +1147,11 @@ class HEICConverter(QMainWindow):
         file_count = len(self.heic_files)
         
         if file_count >= LARGE_BATCH_THRESHOLD:
-            dialog = LargeBatchDialog(file_count, self)
+            dialog = LargeBatchWarningDialog(file_count, self)
             if dialog.exec_() != QDialog.Accepted:
                 self.drop_zone.show()
                 self.status_label.setText("")
                 return
-            
-            self.batch_mode = (dialog.result_choice == LargeBatchDialog.PROCEED_BATCHED)
-            self.batch_size = dialog.batch_size
-        else:
-            self.batch_mode = False
         
         for i in reversed(range(self.image_grid_layout.count())):
             widget = self.image_grid_layout.itemAt(i).widget()
@@ -1403,41 +1301,18 @@ class HEICConverter(QMainWindow):
         
         self.progress_bar.setValue(0)
         self.progress_bar.show()
-        
-        if self.batch_mode:
-            self.status_label.setText(f"Converting {len(selected_files)} files in batches of {self.batch_size}...")
-        else:
-            self.status_label.setText(f"Converting {len(selected_files)} files...")
+        self.status_label.setText(f"Converting {len(selected_files)} files...")
 
         self._cleanup_worker()
         
         self.worker = ConvertWorker(
             selected_files, self.output_path, self.base_root,
-            batch_mode=self.batch_mode, batch_size=self.batch_size,
             skip_duplicates=self.skip_duplicates
         )
         self.worker.progress.connect(self.progress_bar.setValue)
         self.worker.status.connect(self.status_label.setText)
         self.worker.done.connect(self.on_done)
-        self.worker.batch_complete.connect(self._on_batch_complete)
         self.worker.start()
-
-    def _on_batch_complete(self, batch_num: int, converted_so_far: int, total: int):
-        remaining = total - converted_so_far
-        reply = QMessageBox.question(
-            self,
-            f"Batch {batch_num} Complete",
-            f"Converted {converted_so_far} of {total} files.\n"
-            f"{remaining} files remaining.\n\n"
-            "Continue with the next batch?",
-            QMessageBox.Yes | QMessageBox.No,
-            QMessageBox.Yes
-        )
-        
-        if reply == QMessageBox.Yes:
-            self.worker.resume()
-        else:
-            self.worker.cancel()
 
     def cancel_conversion(self):
         if self.worker and self.worker.isRunning():
