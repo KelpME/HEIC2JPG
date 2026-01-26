@@ -15,6 +15,8 @@ from PyQt5.QtWidgets import (
 from PyQt5.QtGui import QFont, QPixmap, QColor
 from PyQt5.QtCore import Qt, QThread, pyqtSignal, QSize
 
+VERSION = "1.0.4"
+
 COLOR_ONYX = "#131515"
 COLOR_GRAPHITE = "#2b2c28"
 COLOR_VERDIGRIS = "#339989"
@@ -1099,6 +1101,12 @@ class HEICConverter(QMainWindow):
 
         main_layout.addWidget(self.progress_bar)
         main_layout.addWidget(self.status_label)
+        
+        version_label = QLabel(f"v{VERSION}")
+        version_label.setFont(QFont("Arial", 10))
+        version_label.setStyleSheet("color: #666666;")
+        version_label.setAlignment(Qt.AlignRight | Qt.AlignBottom)
+        main_layout.addWidget(version_label)
 
     def dragEnterEvent(self, event):
         if event.mimeData().hasUrls():
