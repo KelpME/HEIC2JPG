@@ -25,7 +25,7 @@ Name: "{group}\HEIC to JPEG Converter"; Filename: "{app}\HEIC to JPEG Converter.
 Name: "{group}\Uninstall HEIC to JPEG Converter"; Filename: "{uninstallexe}"
 
 [Tasks]
-Name: "desktopicon"; Description: "Create a desktop shortcut"; GroupDescription: "Additional icons:"; Flags: checked
+Name: "desktopicon"; Description: "Create a desktop shortcut"; GroupDescription: "Additional icons:"
 
 [Run]
 Filename: "{app}\HEIC to JPEG Converter.exe"; Description: "Launch HEIC to JPEG Converter"; Flags: nowait postinstall skipifsilent
