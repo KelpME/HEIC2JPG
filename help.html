@@ -1,0 +1,464 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>HEIC to JPEG Converter - Help Guide</title>
+    <style>
+        :root {
+            --color-onyx: #131515;
+            --color-graphite: #2b2c28;
+            --color-verdigris: #339989;
+            --color-pearl-aqua: #7de2d1;
+            --color-snow: #fffafb;
+        }
+        
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+        
+        body {
+            font-family: 'Segoe UI', Arial, sans-serif;
+            background-color: var(--color-onyx);
+            color: var(--color-snow);
+            line-height: 1.7;
+            padding: 40px 20px;
+        }
+        
+        .container {
+            max-width: 900px;
+            margin: 0 auto;
+        }
+        
+        h1 {
+            color: var(--color-verdigris);
+            font-size: 2.5rem;
+            margin-bottom: 10px;
+            text-align: center;
+        }
+        
+        .subtitle {
+            color: var(--color-pearl-aqua);
+            text-align: center;
+            font-size: 1.2rem;
+            margin-bottom: 40px;
+        }
+        
+        h2 {
+            color: var(--color-verdigris);
+            font-size: 1.6rem;
+            margin-top: 40px;
+            margin-bottom: 15px;
+            padding-bottom: 8px;
+            border-bottom: 2px solid var(--color-graphite);
+        }
+        
+        h3 {
+            color: var(--color-pearl-aqua);
+            font-size: 1.2rem;
+            margin-top: 25px;
+            margin-bottom: 10px;
+        }
+        
+        p {
+            margin-bottom: 15px;
+            color: #d0d0d0;
+        }
+        
+        ul, ol {
+            margin-left: 25px;
+            margin-bottom: 15px;
+        }
+        
+        li {
+            margin-bottom: 8px;
+            color: #d0d0d0;
+        }
+        
+        .highlight {
+            background-color: var(--color-graphite);
+            padding: 20px;
+            border-radius: 10px;
+            margin: 20px 0;
+            border-left: 4px solid var(--color-verdigris);
+        }
+        
+        .tip {
+            background-color: rgba(51, 153, 137, 0.15);
+            padding: 15px 20px;
+            border-radius: 8px;
+            margin: 15px 0;
+            border-left: 4px solid var(--color-pearl-aqua);
+        }
+        
+        .tip::before {
+            content: "💡 Tip: ";
+            font-weight: bold;
+            color: var(--color-pearl-aqua);
+        }
+        
+        .warning {
+            background-color: rgba(220, 38, 38, 0.15);
+            padding: 15px 20px;
+            border-radius: 8px;
+            margin: 15px 0;
+            border-left: 4px solid #dc2626;
+        }
+        
+        .warning::before {
+            content: "⚠️ Warning: ";
+            font-weight: bold;
+            color: #f87171;
+        }
+        
+        code {
+            background-color: var(--color-graphite);
+            padding: 2px 8px;
+            border-radius: 4px;
+            font-family: 'Consolas', 'Monaco', monospace;
+            color: var(--color-pearl-aqua);
+        }
+        
+        .keyboard {
+            display: inline-block;
+            background: linear-gradient(180deg, #3a3b37 0%, #2b2c28 100%);
+            border: 1px solid #444;
+            border-radius: 5px;
+            padding: 3px 10px;
+            font-family: 'Consolas', monospace;
+            font-size: 0.9rem;
+            box-shadow: 0 2px 0 #1a1a1a;
+        }
+        
+        .step-number {
+            display: inline-block;
+            width: 30px;
+            height: 30px;
+            background-color: var(--color-verdigris);
+            color: white;
+            border-radius: 50%;
+            text-align: center;
+            line-height: 30px;
+            font-weight: bold;
+            margin-right: 10px;
+        }
+        
+        .feature-grid {
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(250px, 1fr));
+            gap: 20px;
+            margin: 20px 0;
+        }
+        
+        .feature-card {
+            background-color: var(--color-graphite);
+            padding: 20px;
+            border-radius: 10px;
+            border: 1px solid #3a3b37;
+        }
+        
+        .feature-card h4 {
+            color: var(--color-pearl-aqua);
+            margin-bottom: 10px;
+        }
+        
+        .feature-card p {
+            font-size: 0.95rem;
+            margin-bottom: 0;
+        }
+        
+        table {
+            width: 100%;
+            border-collapse: collapse;
+            margin: 20px 0;
+        }
+        
+        th, td {
+            padding: 12px 15px;
+            text-align: left;
+            border-bottom: 1px solid var(--color-graphite);
+        }
+        
+        th {
+            background-color: var(--color-graphite);
+            color: var(--color-verdigris);
+            font-weight: bold;
+        }
+        
+        tr:hover {
+            background-color: rgba(51, 153, 137, 0.1);
+        }
+        
+        .faq-item {
+            margin-bottom: 20px;
+        }
+        
+        .faq-question {
+            color: var(--color-pearl-aqua);
+            font-weight: bold;
+            margin-bottom: 8px;
+        }
+        
+        footer {
+            margin-top: 60px;
+            padding-top: 20px;
+            border-top: 1px solid var(--color-graphite);
+            text-align: center;
+            color: #666;
+            font-size: 0.9rem;
+        }
+        
+        a {
+            color: var(--color-verdigris);
+            text-decoration: none;
+        }
+        
+        a:hover {
+            color: var(--color-pearl-aqua);
+            text-decoration: underline;
+        }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <h1>HEIC to JPEG Converter</h1>
+        <p class="subtitle">Complete Help Guide</p>
+        
+        <h2>📖 What is This App?</h2>
+        <p>
+            <strong>HEIC to JPEG Converter</strong> is a simple, powerful tool that converts HEIC/HEIF image files 
+            (commonly used by Apple devices) into universally compatible JPEG format. Whether you have a handful 
+            of photos or thousands, this app handles them with ease.
+        </p>
+        
+        <div class="highlight">
+            <strong>Why HEIC?</strong> Apple introduced HEIC (High Efficiency Image Container) format starting 
+            with iOS 11 and macOS High Sierra. While HEIC offers better compression than JPEG, many applications 
+            and platforms still don't support it natively. This converter bridges that gap.
+        </div>
+        
+        <h2>🚀 Getting Started</h2>
+        
+        <h3>Basic Workflow</h3>
+        <ol>
+            <li><span class="step-number">1</span><strong>Drop Files:</strong> Drag and drop HEIC files or folders containing HEIC files onto the main window.</li>
+            <li><span class="step-number">2</span><strong>Select Images:</strong> Review the thumbnails and check/uncheck images you want to convert.</li>
+            <li><span class="step-number">3</span><strong>Choose Output:</strong> Select where you want the converted JPEG files to be saved.</li>
+            <li><span class="step-number">4</span><strong>Convert:</strong> Click the "Convert and Save" button and watch the magic happen!</li>
+        </ol>
+        
+        <h2>📁 Conversion Modes</h2>
+        <p>When you drop a folder, you'll be asked to choose a conversion mode:</p>
+        
+        <div class="feature-grid">
+            <div class="feature-card">
+                <h4>📂 Single Output Folder</h4>
+                <p>All converted JPEGs are saved to one destination folder. Original folder structure is preserved within the output.</p>
+            </div>
+            <div class="feature-card">
+                <h4>📍 In-Place Organized</h4>
+                <p>Creates a "JPEG" folder next to each original HEIC file's location. Great for keeping photos organized with their originals.</p>
+            </div>
+        </div>
+        
+        <h2>🎛️ Features</h2>
+        
+        <h3>Thumbnail Preview</h3>
+        <p>
+            The app generates thumbnails for all your HEIC files so you can see exactly what you're converting. 
+            Thumbnails load in the background, so you can start selecting files immediately.
+        </p>
+        
+        <h3>Selective Conversion</h3>
+        <p>Don't want to convert everything? No problem!</p>
+        <ul>
+            <li><strong>Click individual checkboxes</strong> to select/deselect specific images</li>
+            <li><strong>Use "Select All"</strong> to quickly select or deselect all images</li>
+            <li><strong>Use "Clear All"</strong> to remove all files and start fresh</li>
+        </ul>
+        
+        <h3>Duplicate Handling</h3>
+        <p>If the output folder already contains files with the same names, you'll be prompted to choose:</p>
+        <table>
+            <tr>
+                <th>Option</th>
+                <th>Behavior</th>
+            </tr>
+            <tr>
+                <td><strong>Skip Duplicates</strong></td>
+                <td>Existing files are left untouched; only new files are converted</td>
+            </tr>
+            <tr>
+                <td><strong>Rename New Files</strong></td>
+                <td>New files get a suffix (e.g., <code>photo_1.jpg</code>) to avoid conflicts</td>
+            </tr>
+        </table>
+        
+        <h3>Large Batch Warning</h3>
+        <p>
+            When converting 100+ files, you'll see a confirmation dialog. This is just a heads-up that the 
+            conversion might take a while—the app handles large batches just fine!
+        </p>
+        
+        <h3>Cancellation</h3>
+        <p>
+            Changed your mind mid-conversion? Click the <strong>Cancel</strong> button to stop. Files already 
+            converted will be kept; remaining files will be skipped.
+        </p>
+        
+        <h2>📋 Supported Formats</h2>
+        
+        <h3>Input Formats</h3>
+        <ul>
+            <li><code>.heic</code> - High Efficiency Image Container</li>
+            <li><code>.heif</code> - High Efficiency Image Format</li>
+        </ul>
+        
+        <h3>Output Format</h3>
+        <ul>
+            <li><code>.jpg</code> - JPEG format with high quality (95% quality setting)</li>
+        </ul>
+        
+        <div class="tip">
+            EXIF metadata (date taken, camera info, GPS coordinates, etc.) is preserved during conversion!
+        </div>
+        
+        <h2>⌨️ Tips & Tricks</h2>
+        
+        <div class="tip">
+            You can drag and drop multiple folders and individual files at the same time. The app will 
+            scan everything and find all HEIC files.
+        </div>
+        
+        <div class="tip">
+            The output folder defaults to a "JPEG FILES" folder in the same location as your dropped files. 
+            Use the "Browse" button to change this to any location you prefer.
+        </div>
+        
+        <div class="tip">
+            For best performance with very large batches (1000+ files), close other memory-intensive 
+            applications before starting the conversion.
+        </div>
+        
+        <h2>❓ Frequently Asked Questions</h2>
+        
+        <div class="faq-item">
+            <p class="faq-question">Q: Will my original HEIC files be deleted?</p>
+            <p>A: No! This app only creates new JPEG copies. Your original HEIC files remain untouched.</p>
+        </div>
+        
+        <div class="faq-item">
+            <p class="faq-question">Q: Why do some thumbnails show as "Failed"?</p>
+            <p>A: Some HEIC files may be corrupted or use an unsupported variant. The app will still attempt 
+            to convert them—often the full conversion succeeds even when thumbnail generation fails.</p>
+        </div>
+        
+        <div class="faq-item">
+            <p class="faq-question">Q: What's the output quality?</p>
+            <p>A: JPEGs are saved at 95% quality, which provides an excellent balance between file size and 
+            image quality. There's virtually no visible difference from the original.</p>
+        </div>
+        
+        <div class="faq-item">
+            <p class="faq-question">Q: Can I convert files from my iPhone directly?</p>
+            <p>A: Yes! Connect your iPhone, navigate to the DCIM folder, and drag the folders or files 
+            directly into the app.</p>
+        </div>
+        
+        <div class="faq-item">
+            <p class="faq-question">Q: The app says "No HEIC files found" but I know they're there?</p>
+            <p>A: Make sure the files have <code>.heic</code> or <code>.heif</code> extensions. Some files 
+            may appear as HEIC but actually have different extensions. Also check that you're not dropping 
+            the output folder back into the app.</p>
+        </div>
+        
+        <div class="faq-item">
+            <p class="faq-question">Q: Is there a limit to how many files I can convert?</p>
+            <p>A: There's no hard limit. The app has been tested with thousands of files. Very large batches 
+            just take more time.</p>
+        </div>
+        
+        <h2>🔧 Troubleshooting</h2>
+        
+        <h3>Conversion Fails for Some Files</h3>
+        <p>If certain files fail to convert:</p>
+        <ul>
+            <li>The file may be corrupted or incomplete</li>
+            <li>The file might use an unusual HEIC variant</li>
+            <li>Check if the file opens correctly on your device</li>
+        </ul>
+        
+        <h3>App Runs Slowly</h3>
+        <ul>
+            <li>Close other applications to free up memory</li>
+            <li>Convert in smaller batches</li>
+            <li>Ensure you have sufficient disk space for the output files</li>
+        </ul>
+        
+        <h3>Output Folder Issues</h3>
+        <ul>
+            <li>Make sure you have write permissions to the output folder</li>
+            <li>Ensure there's enough disk space</li>
+            <li>Avoid network drives if experiencing issues (convert locally first)</li>
+        </ul>
+        
+        <div class="warning">
+            If converting to a cloud-synced folder (Dropbox, OneDrive, iCloud), the sync process may slow 
+            down the conversion. Consider converting to a local folder first, then moving the files.
+        </div>
+        
+        <h2>📊 Technical Details</h2>
+        
+        <table>
+            <tr>
+                <th>Specification</th>
+                <th>Details</th>
+            </tr>
+            <tr>
+                <td>Maximum Image Size</td>
+                <td>16,384 × 16,384 pixels</td>
+            </tr>
+            <tr>
+                <td>Output Quality</td>
+                <td>95% JPEG quality</td>
+            </tr>
+            <tr>
+                <td>Metadata Preservation</td>
+                <td>Full EXIF data retained</td>
+            </tr>
+            <tr>
+                <td>Color Profile</td>
+                <td>Converted to sRGB for maximum compatibility</td>
+            </tr>
+            <tr>
+                <td>Parallel Processing</td>
+                <td>Multi-threaded for faster conversion</td>
+            </tr>
+        </table>
+        
+        <h2>📝 Keyboard Shortcuts</h2>
+        
+        <table>
+            <tr>
+                <th>Shortcut</th>
+                <th>Action</th>
+            </tr>
+            <tr>
+                <td><span class="keyboard">Ctrl</span> + <span class="keyboard">A</span></td>
+                <td>Select all images (when focused on image grid)</td>
+            </tr>
+            <tr>
+                <td><span class="keyboard">Escape</span></td>
+                <td>Cancel current operation</td>
+            </tr>
+        </table>
+        
+        <footer>
+            <p>HEIC to JPEG Converter • Made with ❤️</p>
+            <p>For issues and feature requests, please visit the project repository.</p>
+        </footer>
+    </div>
+</body>
+</html>
