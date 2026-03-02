@@ -47,13 +47,13 @@ jobs:
           & "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" "installer\installer.iss"
 
       - name: Upload installer artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: HEIC-to-JPEG-Installer
           path: installer_out/HEIC-to-JPEG-Setup.exe
 
       - name: Upload standalone exe artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: HEIC-to-JPEG-Standalone
           path: dist/HEIC to JPEG Converter/
